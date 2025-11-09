@@ -474,6 +474,7 @@ color: var(--color-1);
 <div id="controls">
 <button id="settingsBtn" aria-label="Settings" title="Settings (C)">⚙︎</button>
 <button id="playPauseBtn" aria-label="Play/Pause" title="Play/Pause (Space)">▶</button>
+<button id="skipBtn" aria-label="Skip" title="Skip (S)">⏭</button>
 <button id="resetBtn" aria-label="Reset" title="Reset (R)">⟲</button>
 <button id="tasksBtn" aria-label="Tasks" title="Tasks (T)"></button>
 </div>
@@ -555,6 +556,11 @@ color: var(--color-1);
 <button id="resetDefaults">Reset defaults</button>
 </div>
 <script>
+const memoryStorage = {
+tasks: [],
+config: null
+};
+
 const cfg = {
 color1: '#111111',
 color2: '#F5F5F5',
@@ -572,6 +578,7 @@ deformation: 0.25,
 deformationSpeed: 1.0,
 ringSpacing: 0.5
 };
+
 const state = {
 mode: 'STOPPED',
 remaining: 0,
@@ -584,6 +591,7 @@ lastMicrobreak: null,
 lastMode: 'STUDY',
 audioEnabled: false
 };
+
 const timer = {
 interval: null,
 update() {
@@ -610,6 +618,18 @@ rings.addMinute(minutesComplete);
 }
 }
 ui.updateTime();
+},
+startInterval() {
+if (this.interval) {
+clearInterval(this.interval);
+}
+this.interval = setInterval(() => this.update(), 100);
+},
+stopInterval() {
+if (this.interval) {
+clearInterval(this.interval);
+this.interval = null;
+}
 },
 getInitialRemaining() {
 if (state.mode === 'STUDY') return cfg.study * 60000;
@@ -662,11 +682,6 @@ this.nextBlock();
 this.stop();
 }
 ui.updatePomodoros();
-if ('Notification' in window && Notification.permission === 'granted') {
-new Notification('Pomodoro Block Complete', {
-body: `${state.mode} finished`
-});
-}
 },
 nextBlock() {
 if (state.mode === 'STUDY') {
@@ -685,6 +700,7 @@ state.lastMicrobreak = null;
 ui.updateStatus();
 ui.updateTime();
 rings.reset();
+this.startInterval();
 },
 start() {
 if (state.mode === 'STOPPED') {
@@ -702,11 +718,13 @@ state.pausedRemaining = null;
 } else {
 state.startTime = Date.now();
 }
+this.startInterval();
 } else {
 state.lastMode = state.mode;
 state.mode = 'PAUSED';
 state.pausedRemaining = state.remaining;
 state.pausedAt = Date.now();
+this.stopInterval();
 }
 ui.updateStatus();
 if (!state.audioEnabled && (state.mode === 'STUDY' || state.mode === 'SHORT_BREAK' || state.mode === 'LONG_BREAK')) {
@@ -720,6 +738,7 @@ state.lastMode = state.mode;
 state.pausedRemaining = state.remaining;
 state.pausedAt = Date.now();
 state.mode = 'PAUSED';
+this.stopInterval();
 ui.updateStatus();
 }
 },
@@ -730,6 +749,7 @@ state.startTime = null;
 state.pausedRemaining = null;
 state.nextMicrobreak = null;
 state.lastMicrobreak = null;
+this.stopInterval();
 ui.updateStatus();
 ui.updateTime();
 rings.reset();
@@ -739,6 +759,7 @@ this.update();
 requestAnimationFrame(() => this.run());
 }
 };
+
 const rings = {
 canvas: null,
 ctx: null,
@@ -748,6 +769,7 @@ lastMinute: -1,
 spacing: 10,
 targetSpacing: 10,
 lastFrameTime: null,
+timeAccumulator: 0,
 init() {
 this.canvas = document.getElementById('canvas');
 this.ctx = this.canvas.getContext('2d');
@@ -756,6 +778,7 @@ window.addEventListener('resize', () => this.resize());
 this.updateSpacing();
 this.spacing = this.targetSpacing;
 this.lastFrameTime = performance.now();
+this.timeAccumulator = 0;
 },
 resize() {
 this.canvas.width = this.canvas.offsetWidth;
@@ -810,6 +833,7 @@ this.ctx.rotate(this.rotation);
 const strokeColor = getComputedStyle(document.documentElement).getPropertyValue('--color-2').trim();
 this.ctx.strokeStyle = strokeColor;
 this.ctx.lineWidth = Math.max(1, Math.min(this.canvas.width, this.canvas.height) / 300);
+const time = now / 1000;
 for (let i = 0; i < this.circles.length; i++) {
 const circle = this.circles[i];
 const radius = 20 + i * this.spacing;
@@ -819,9 +843,13 @@ const defSpeed = cfg.deformationSpeed;
 const points = 128;
 for (let j = 0; j <= points; j++) {
 const angle = (j / points) * Math.PI * 2;
-const noise1 = Math.sin(angle * 3 + this.rotation * 2 * defSpeed) * deformation;
-const noise2 = Math.sin(angle * 5 - this.rotation * 1.5 * defSpeed) * deformation * 0.5;
-const r = radius * (1 + noise1 + noise2);
+const noise1 = Math.sin(angle * 2.3 + time * 1.7 * defSpeed) * 0.4;
+const noise2 = Math.sin(angle * 4.7 - time * 1.3 * defSpeed) * 0.25;
+const noise3 = Math.cos(angle * 3.1 + time * 2.1 * defSpeed) * 0.2;
+const noise4 = Math.sin(angle * 6.2 + time * 0.9 * defSpeed) * 0.15;
+const noise5 = Math.cos(angle * 1.4 - time * 1.5 * defSpeed) * 0.1;
+const combinedNoise = noise1 + noise2 + noise3 + noise4 + noise5;
+const r = radius * (1 + combinedNoise * deformation);
 const x = Math.cos(angle) * r;
 const y = Math.sin(angle) * r;
 if (j === 0) this.ctx.moveTo(x, y);
@@ -834,10 +862,12 @@ this.ctx.restore();
 requestAnimationFrame(() => this.draw());
 }
 };
+
 const audio = {
 ctx: null,
 gain: null,
 enabled: false,
+activeNodes: [],
 init() {
 try {
 this.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -852,440 +882,19 @@ this.ctx.resume();
 }
 this.enabled = true;
 },
+stopAll() {
+this.activeNodes.forEach(node => {
+try {
+node.stop();
+} catch (e) {}
+});
+this.activeNodes = [];
+},
 play(type) {
 if (!this.enabled || !this.ctx) return;
+this.stopAll();
 const now = this.ctx.currentTime;
+const MAX_DURATION = 6.0;
 if (type.includes('microbreak')) {
-const volumeMultiplier = 0.4;
-this.gain.gain.value = (cfg.volume / 100) * volumeMultiplier;
-const duration = 0.3;
-const baseFreq = type.includes('end') ? 1800 : 1500;
-const harmonics = [
-{ freq: 1.0, amp: 0.15, decay: 0.4 },
-{ freq: 2.0, amp: 0.08, decay: 0.35 },
-{ freq: 3.0, amp: 0.04, decay: 0.3 }
-];
-harmonics.forEach((harm) => {
-const osc = this.ctx.createOscillator();
-const gainNode = this.ctx.createGain();
-osc.type = 'sine';
-osc.frequency.value = baseFreq * harm.freq;
-gainNode.gain.setValueAtTime(0, now);
-gainNode.gain.linearRampToValueAtTime(harm.amp, now + 0.005);
-gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration * harm.decay);
-osc.connect(gainNode);
-gainNode.connect(this.gain);
-osc.start(now);
-osc.stop(now + duration * harm.decay);
-});
-} else {
-this.gain.gain.value = cfg.volume / 100;
-if (type === 'studyEnd') {
-const delayBetweenBells = 0.3;
-const duration = 3.0;
-const baseFreq1 = 700;
-const baseFreq2 = 800;
-const harmonics = [
-{ freq: 1.0, amp: 0.4, decay: 2.5 },
-{ freq: 2.76, amp: 0.25, decay: 3.0 },
-{ freq: 5.4, amp: 0.2, decay: 3.5 },
-{ freq: 8.93, amp: 0.15, decay: 4.0 }
-];
-[baseFreq1, baseFreq2].forEach((baseFreq, bellIndex) => {
-const bellStart = now + (bellIndex * delayBetweenBells);
-harmonics.forEach((harm) => {
-const osc = this.ctx.createOscillator();
-const gainNode = this.ctx.createGain();
-osc.type = 'sine';
-osc.frequency.value = baseFreq * harm.freq;
-gainNode.gain.setValueAtTime(0, bellStart);
-gainNode.gain.linearRampToValueAtTime(harm.amp, bellStart + 0.01);
-gainNode.gain.exponentialRampToValueAtTime(0.001, bellStart + duration * harm.decay);
-osc.connect(gainNode);
-gainNode.connect(this.gain);
-osc.start(bellStart);
-osc.stop(bellStart + duration * harm.decay);
-});
-});
-} else {
-const duration = 2.0;
-const baseFreq = type.includes('end') ? 800 : 600;
-const harmonics = [
-{ freq: 1.0, amp: 0.4, decay: 1.5 },
-{ freq: 2.76, amp: 0.25, decay: 2.0 },
-{ freq: 5.4, amp: 0.2, decay: 2.5 },
-{ freq: 8.93, amp: 0.15, decay: 3.0 }
-];
-harmonics.forEach((harm) => {
-const osc = this.ctx.createOscillator();
-const gainNode = this.ctx.createGain();
-osc.type = 'sine';
-osc.frequency.value = baseFreq * harm.freq;
-gainNode.gain.setValueAtTime(0, now);
-gainNode.gain.linearRampToValueAtTime(harm.amp, now + 0.01);
-gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration * harm.decay);
-osc.connect(gainNode);
-gainNode.connect(this.gain);
-osc.start(now);
-osc.stop(now + duration * harm.decay);
-});
-}
-}
-}
-};
-const tasks = {
-list: [],
-init() {
-this.load();
-this.render();
-document.getElementById('addTaskBtn').addEventListener('click', () => this.add());
-document.getElementById('taskInput').addEventListener('keypress', (e) => {
-if (e.key === 'Enter') this.add();
-});
-},
-add() {
-const input = document.getElementById('taskInput');
-const text = input.value.trim();
-if (text) {
-this.list.push({ id: Date.now(), text, done: false });
-input.value = '';
-this.save();
-this.render();
-}
-},
-edit(id, text) {
-const task = this.list.find(t => t.id === id);
-if (task) {
-task.text = text;
-this.save();
-}
-},
-toggle(id) {
-const task = this.list.find(t => t.id === id);
-if (task) {
-task.done = !task.done;
-this.save();
-this.render();
-}
-},
-delete(id) {
-this.list = this.list.filter(t => t.id !== id);
-this.save();
-this.render();
-},
-reorder(fromIndex, toIndex) {
-const [item] = this.list.splice(fromIndex, 1);
-this.list.splice(toIndex, 0, item);
-this.save();
-this.render();
-},
-render() {
-const list = document.getElementById('tasksList');
-list.innerHTML = '';
-this.list.forEach((task, index) => {
-const li = document.createElement('li');
-li.className = 'task' + (task.done ? ' done' : '');
-li.draggable = true;
-li.dataset.id = task.id;
-li.dataset.index = index;
-const checkbox = document.createElement('input');
-checkbox.type = 'checkbox';
-checkbox.checked = task.done;
-checkbox.addEventListener('change', () => this.toggle(task.id));
-const input = document.createElement('input');
-input.type = 'text';
-input.value = task.text;
-input.addEventListener('blur', (e) => this.edit(task.id, e.target.value));
-input.addEventListener('keypress', (e) => {
-if (e.key === 'Enter') e.target.blur();
-});
-const deleteBtn = document.createElement('button');
-deleteBtn.className = 'delete-btn';
-deleteBtn.textContent = '×';
-deleteBtn.addEventListener('click', () => this.delete(task.id));
-li.appendChild(checkbox);
-li.appendChild(input);
-li.appendChild(deleteBtn);
-li.addEventListener('dragstart', (e) => {
-e.dataTransfer.effectAllowed = 'move';
-li.classList.add('dragging');
-});
-li.addEventListener('dragend', () => {
-li.classList.remove('dragging');
-});
-li.addEventListener('dragover', (e) => {
-e.preventDefault();
-e.dataTransfer.dropEffect = 'move';
-});
-li.addEventListener('drop', (e) => {
-e.preventDefault();
-const fromIndex = parseInt(e.dataTransfer.getData('text/plain'));
-const toIndex = index;
-if (fromIndex !== toIndex) {
-this.reorder(fromIndex, toIndex);
-}
-});
-li.addEventListener('dragstart', (e) => {
-e.dataTransfer.setData('text/plain', index.toString());
-});
-list.appendChild(li);
-});
-},
-save() {
-storage.set('tasks', this.list);
-},
-load() {
-this.list = storage.get('tasks', []);
-}
-};
-const ui = {
-init() {
-this.updateTime();
-this.updateStatus();
-this.updatePomodoros();
-document.getElementById('playPauseBtn').addEventListener('click', () => {
-if (state.mode === 'STOPPED' || state.mode === 'PAUSED') {
-timer.start();
-} else {
-timer.pause();
-}
-this.updatePlayButton();
-});
-document.getElementById('resetBtn').addEventListener('click', () => {
-timer.stop();
-this.updatePlayButton();
-});
-document.getElementById('settingsBtn').addEventListener('click', () => this.toggleSettings());
-document.getElementById('closeSettings').addEventListener('click', () => this.toggleSettings());
-document.getElementById('tasksBtn').addEventListener('click', () => this.toggleTasks());
-this.initSettings();
-this.initKeyboard();
-},
-updateTime() {
-const timeEl = document.getElementById('time');
-const total = state.remaining;
-const hours = Math.floor(total / 3600000);
-const minutes = Math.floor((total % 3600000) / 60000);
-const seconds = Math.floor((total % 60000) / 1000);
-if (hours > 0) {
-timeEl.textContent = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-} else {
-timeEl.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-},
-updateStatus() {
-const statusEl = document.getElementById('status');
-statusEl.textContent = state.mode.replace('_', ' ');
-},
-updatePomodoros() {
-const pomodorosEl = document.getElementById('pomodoros');
-pomodorosEl.textContent = `${state.pomodoros}/${cfg.longEvery}`;
-},
-setTimeBlink(blink) {
-const timeEl = document.getElementById('time');
-if (blink) {
-timeEl.classList.add('blink');
-} else {
-timeEl.classList.remove('blink');
-}
-},
-updatePlayButton() {
-const btn = document.getElementById('playPauseBtn');
-if (state.mode === 'STOPPED' || state.mode === 'PAUSED') {
-btn.textContent = '▶';
-} else {
-btn.textContent = '⏸';
-}
-},
-toggleSettings() {
-const panel = document.getElementById('settingsPanel');
-panel.classList.toggle('hidden');
-if (!panel.classList.contains('hidden')) {
-this.loadSettingsUI();
-}
-},
-toggleTasks() {
-const panel = document.getElementById('tasksPanel');
-const btn = document.getElementById('tasksBtn');
-panel.classList.toggle('hidden');
-btn.classList.toggle('checked', !panel.classList.contains('hidden'));
-},
-initSettings() {
-document.getElementById('colorConfirm').addEventListener('click', () => {
-const color1 = document.getElementById('color1Input').value;
-const color2 = document.getElementById('color2Input').value;
-document.documentElement.style.setProperty('--color-1', color1);
-document.documentElement.style.setProperty('--color-2', color2);
-cfg.color1 = color1;
-cfg.color2 = color2;
-storage.set('config', cfg);
-});
-document.getElementById('studyInput').addEventListener('change', (e) => {
-cfg.study = parseInt(e.target.value);
-storage.set('config', cfg);
-timer.stop();
-});
-document.getElementById('shortBreakInput').addEventListener('change', (e) => {
-cfg.shortBreak = parseInt(e.target.value);
-storage.set('config', cfg);
-timer.stop();
-});
-document.getElementById('longBreakInput').addEventListener('change', (e) => {
-cfg.longBreak = parseInt(e.target.value);
-storage.set('config', cfg);
-timer.stop();
-});
-document.getElementById('longEveryInput').addEventListener('change', (e) => {
-cfg.longEvery = parseInt(e.target.value);
-storage.set('config', cfg);
-ui.updatePomodoros();
-timer.stop();
-});
-document.getElementById('autoAdvanceInput').addEventListener('change', (e) => {
-cfg.autoAdvance = e.target.checked;
-storage.set('config', cfg);
-});
-document.getElementById('microbreaksInput').addEventListener('change', (e) => {
-cfg.microbreaks = e.target.checked;
-storage.set('config', cfg);
-});
-document.getElementById('microDurationInput').addEventListener('change', (e) => {
-cfg.microDuration = parseInt(e.target.value);
-storage.set('config', cfg);
-});
-document.getElementById('microWindowInput').addEventListener('change', (e) => {
-cfg.microWindow = parseFloat(e.target.value);
-storage.set('config', cfg);
-});
-document.getElementById('volumeInput').addEventListener('input', (e) => {
-cfg.volume = parseInt(e.target.value);
-document.getElementById('volumeValue').textContent = cfg.volume;
-storage.set('config', cfg);
-});
-document.getElementById('rotSpeedInput').addEventListener('input', (e) => {
-cfg.rotSpeed = parseFloat(e.target.value);
-document.getElementById('rotSpeedValue').textContent = cfg.rotSpeed.toFixed(1);
-storage.set('config', cfg);
-});
-document.getElementById('deformationInput').addEventListener('input', (e) => {
-cfg.deformation = parseFloat(e.target.value);
-document.getElementById('deformationValue').textContent = cfg.deformation.toFixed(2);
-storage.set('config', cfg);
-});
-document.getElementById('deformationSpeedInput').addEventListener('input', (e) => {
-cfg.deformationSpeed = parseFloat(e.target.value);
-document.getElementById('deformationSpeedValue').textContent = cfg.deformationSpeed.toFixed(1);
-storage.set('config', cfg);
-});
-document.getElementById('ringSpacingInput').addEventListener('input', (e) => {
-cfg.ringSpacing = parseFloat(e.target.value);
-document.getElementById('ringSpacingValue').textContent = cfg.ringSpacing.toFixed(2);
-storage.set('config', cfg);
-rings.updateSpacing();
-});
-document.getElementById('resetDefaults').addEventListener('click', () => {
-Object.assign(cfg, {
-color1: '#111111',
-color2: '#F5F5F5',
-study: 25,
-shortBreak: 5,
-longBreak: 10,
-longEvery: 4,
-autoAdvance: true,
-microbreaks: true,
-microDuration: 10,
-microWindow: 3,
-volume: 100,
-rotSpeed: 4,
-deformation: 0.25,
-deformationSpeed: 1.0,
-ringSpacing: 0.5
-});
-document.documentElement.style.setProperty('--color-1', cfg.color1);
-document.documentElement.style.setProperty('--color-2', cfg.color2);
-storage.set('config', cfg);
-timer.stop();
-this.loadSettingsUI();
-});
-},
-loadSettingsUI() {
-document.getElementById('color1Input').value = cfg.color1;
-document.getElementById('color2Input').value = cfg.color2;
-document.getElementById('studyInput').value = cfg.study;
-document.getElementById('shortBreakInput').value = cfg.shortBreak;
-document.getElementById('longBreakInput').value = cfg.longBreak;
-document.getElementById('longEveryInput').value = cfg.longEvery;
-document.getElementById('autoAdvanceInput').checked = cfg.autoAdvance;
-document.getElementById('microbreaksInput').checked = cfg.microbreaks;
-document.getElementById('microDurationInput').value = cfg.microDuration;
-document.getElementById('microWindowInput').value = cfg.microWindow;
-document.getElementById('volumeInput').value = cfg.volume;
-document.getElementById('volumeValue').textContent = cfg.volume;
-document.getElementById('rotSpeedInput').value = cfg.rotSpeed;
-document.getElementById('rotSpeedValue').textContent = cfg.rotSpeed.toFixed(1);
-document.getElementById('deformationInput').value = cfg.deformation;
-document.getElementById('deformationValue').textContent = cfg.deformation.toFixed(2);
-document.getElementById('deformationSpeedInput').value = cfg.deformationSpeed;
-document.getElementById('deformationSpeedValue').textContent = cfg.deformationSpeed.toFixed(1);
-document.getElementById('ringSpacingInput').value = cfg.ringSpacing;
-document.getElementById('ringSpacingValue').textContent = cfg.ringSpacing.toFixed(2);
-},
-initKeyboard() {
-document.addEventListener('keydown', (e) => {
-if (e.target.tagName === 'INPUT') return;
-if (e.key === ' ') {
-e.preventDefault();
-if (state.mode === 'STOPPED' || state.mode === 'PAUSED') {
-timer.start();
-} else {
-timer.pause();
-}
-this.updatePlayButton();
-} else if (e.key === 'r' || e.key === 'R') {
-timer.stop();
-this.updatePlayButton();
-} else if (e.key === 'c' || e.key === 'C') {
-this.toggleSettings();
-} else if (e.key === 't' || e.key === 'T') {
-this.toggleTasks();
-}
-});
-}
-};
-const storage = {
-get(key, defaultValue) {
-try {
-const item = localStorage.getItem(key);
-return item ? JSON.parse(item) : defaultValue;
-} catch (e) {
-return defaultValue;
-}
-},
-set(key, value) {
-try {
-localStorage.setItem(key, JSON.stringify(value));
-} catch (e) {}
-}
-};
-window.addEventListener('DOMContentLoaded', () => {
-const savedConfig = storage.get('config', null);
-if (savedConfig) {
-Object.assign(cfg, savedConfig);
-document.documentElement.style.setProperty('--color-1', cfg.color1);
-document.documentElement.style.setProperty('--color-2', cfg.color2);
-}
-state.remaining = timer.getInitialRemaining();
-rings.init();
-audio.init();
-tasks.init();
-ui.init();
-timer.run();
-if ('Notification' in window && Notification.permission === 'default') {
-Notification.requestPermission();
-}
-rings.draw();
-});
-</script>
-</body>
-</html>
-
+const volumeMultiplier = 0.9;
+this.gain
